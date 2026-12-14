@@ -15,7 +15,8 @@ Training data [here](https://research.unsw.edu.au/projects/unsw-nb15-dataset)
 
 Pytorch:
 
-Please install the version compatible with your GPU:
+Please install the version compatible with your GPU
+
 Compatible with Intel:
 ```
 pip install torch torchvision torchaudio --index-url https://pytorch.org
