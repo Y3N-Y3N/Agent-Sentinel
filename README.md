@@ -19,7 +19,8 @@ Please install the version compatible with your GPU
 
 Compatible with Intel:
 ```
-pip install torch torchvision torchaudio --index-url https://pytorch.org
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/xpu
+
 ```
 Compatible with Apple:
 ```
