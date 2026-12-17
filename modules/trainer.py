@@ -13,7 +13,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 import sys
 
-from model import IntrusionDetector
+from modules.model import IntrusionDetector
 
 df = pd.read_csv("UNSW_NB15_training-set.csv")
 

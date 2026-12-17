@@ -3,7 +3,7 @@ A network monitoring system which detects network attacks periodically by feedin
 
 Training data [here](https://research.unsw.edu.au/projects/unsw-nb15-dataset)
 
-**Docker boot up**
+## Docker boot up
 
 Ensure you have the latest version of docker installed. Docker versions can be found [here](https://www.docker.com/products/docker-desktop/)
 
@@ -13,11 +13,11 @@ Run:
     docker run --rm -it agent-sentinel
 ```
 
-**Tech Stack:**
+## Tech stack
 
 [Python 3.11 or newer](https://www.python.org/downloads/)
 
-Pytorch:
+- Pytorch:
 
 Please install the version compatible with your GPU
 
@@ -37,7 +37,7 @@ pip install torch torchvision torchaudio --index-url https://pytorch.org
 
 Afterward, use the following command to load the dependencies into the virtual environment:
 ```
-pip install pandas numpy scikit-learn
+pip install torch numpy pandas scikit-learn joblib scapy
 ```
 
 Please note, if you would like to use testcapture.py you must use your own pcap file.
