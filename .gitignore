@@ -1,2 +1,6 @@
 UNSW_NB15_training-set.csv
 __pycache__/
+sample_pcap.pcap
+validation_*
+sample_*
+extracted_flows.csv

@@ -1,6 +1,6 @@
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 import torch
 import torch.nn as nn
 import joblib
@@ -17,6 +17,9 @@ from model import IntrusionDetector
 
 df = pd.read_csv("UNSW_NB15_training-set.csv")
 
+if len(sys.argv) < 2:
+    print("Usage: python trainer.py <epochs>")
+    sys.exit()
 
 if torch.cuda.is_available():
     device = torch.device("cuda")
@@ -81,6 +84,12 @@ preprocessor = ColumnTransformer([
 
 X_train = preprocessor.fit_transform(X_train)
 X_val = preprocessor.transform(X_val)
+
+for i, column in enumerate(preprocessor.feature_names_in_):
+    print(f"{i + 1}. {column}")
+
+print("\nTotal input features:", len(preprocessor.feature_names_in_))
+print("Processed input dimensions:", X_train.shape[1])
 
 # Convert sparse matrices to dense arrays if necessary
 if hasattr(X_train, "toarray"):
