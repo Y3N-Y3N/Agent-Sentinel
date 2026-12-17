@@ -38,7 +38,6 @@ IP_PROTOCOLS = {
     "ipv6-icmp": "icmp6",
 }
 
-
 def normalise_protocol(value):
     value = str(value).strip().lower()
     return IP_PROTOCOLS.get(value, value)

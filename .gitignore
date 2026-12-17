@@ -4,3 +4,4 @@ sample_pcap.pcap
 validation_*
 sample_*
 extracted_flows.csv
+conn.log

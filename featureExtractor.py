@@ -1,10 +1,15 @@
 
+from collections import deque
+from typing import Optional
+
 import numpy as np
 import pandas as pd
 import torch
 
+
 # ============================================================
-# UNSW-NB15 feature schema
+# Model feature order
+# Must match the order used when training the model.
 # ============================================================
 
 FEATURE_COLUMNS = [
@@ -54,182 +59,571 @@ FEATURE_COLUMNS = [
 
 
 # ============================================================
-# Convert an extracted flow into the 42 model features
+# Helpers
 # ============================================================
 
-def flow_to_features(flow):
+def safe_float(value, default=np.nan):
+    """Convert a value to float without raising an exception."""
+
+    if value is None:
+        return default
+
+    try:
+        result = float(value)
+
+        if not np.isfinite(result):
+            return default
+
+        return result
+
+    except (TypeError, ValueError):
+        return default
+
+
+def safe_int(value, default=np.nan):
+    """Convert a value to integer-like float."""
+
+    result = safe_float(value, default)
+
+    if pd.isna(result):
+        return default
+
+    return int(result)
+
+
+def get_service(dst_port):
     """
-    Convert one flow dictionary from FlowExtractor into
-    a one-row DataFrame containing the 42 UNSW-NB15 features.
+    Infer a likely service from the destination port.
 
-    Features that cannot currently be calculated are NaN.
-    The fitted preprocessor handles missing values.
+    This is an approximation. Port numbers do not guarantee
+    which application protocol is actually being used.
     """
 
-    duration = flow["dur"]
+    services = {
+        20: "ftp-data",
+        21: "ftp",
+        22: "ssh",
+        23: "telnet",
+        25: "smtp",
+        53: "dns",
+        67: "dhcp",
+        68: "dhcp",
+        69: "tftp",
+        80: "http",
+        110: "pop3",
+        123: "ntp",
+        143: "imap",
+        161: "snmp",
+        162: "snmp",
+        179: "bgp",
+        443: "https",
+        445: "smb",
+        465: "smtps",
+        514: "syslog",
+        587: "smtp",
+        993: "imaps",
+        995: "pop3s",
+        1433: "mssql",
+        1521: "oracle",
+        3306: "mysql",
+        3389: "rdp",
+        5353: "mdns",
+        5432: "postgresql",
+        5900: "vnc",
+        8080: "http",
+        8443: "https",
+    }
 
-    forward_packets = flow["spkts"]
-    backward_packets = flow["dpkts"]
+    port = safe_int(dst_port, default=None)
 
-    forward_bytes = flow["sbytes"]
-    backward_bytes = flow["dbytes"]
+    if port is None or pd.isna(port):
+        return "-"
 
-    total_packets = forward_packets + backward_packets
+    return services.get(port, "-")
 
-    # Avoid division by zero.
-    if duration > 0:
-        rate = total_packets / duration
-        forward_load = (forward_bytes * 8) / duration
-        backward_load = (backward_bytes * 8) / duration
-    else:
-        rate = np.nan
-        forward_load = np.nan
-        backward_load = np.nan
 
-    protocol = str(flow["proto"]).lower()
+def get_connection_state(flow):
+    """
+    Approximate the UNSW-NB15 connection state.
 
-    is_tcp = protocol == "tcp"
+    These are inferred from observed flow-level TCP flags.
+    They are not equivalent to a complete TCP state machine.
+    """
+
+    proto = str(flow.get("proto", "")).lower()
+
+    syn = safe_int(flow.get("syn", 0), default=0)
+    ack = safe_int(flow.get("ack", 0), default=0)
+    fin = safe_int(flow.get("fin", 0), default=0)
+    rst = safe_int(flow.get("rst", 0), default=0)
+
+    spkts = safe_float(flow.get("spkts"), 0)
+    dpkts = safe_float(flow.get("dpkts"), 0)
+
+    # TCP connection states
+    if proto == "tcp":
+
+        if rst > 0:
+            return "RST"
+
+        if fin > 0:
+            return "FIN"
+
+        if syn > 0 and ack == 0:
+            return "REQ"
+
+        if spkts > 0 and dpkts > 0:
+            return "CON"
+
+        return "INT"
+
+    # Approximate UDP states
+    if proto == "udp":
+
+        if spkts > 0 and dpkts > 0:
+            return "CON"
+
+        return "INT"
+
+    return "INT"
+
+
+# ============================================================
+# Historical connection features
+# ============================================================
+
+class FlowContextTracker:
+    """
+    Maintains information about the previous 100 flows.
+
+    Calculates the UNSW-NB15-style connection count features.
+
+    IMPORTANT:
+    These are approximations of the original dataset's
+    historical features. Exact reproduction requires matching
+    its original connection ordering and feature-generation rules.
+    """
+
+    def __init__(self, window_size=100):
+
+        self.window_size = window_size
+        self.history = deque(maxlen=window_size)
+
+    def reset(self):
+        """Clear historical connection information."""
+
+        self.history.clear()
+
+    def calculate(self, flow, service, state):
+
+        src_ip = flow.get("src_ip")
+        dst_ip = flow.get("dst_ip")
+
+        src_port = flow.get("src_port")
+        dst_port = flow.get("dst_port")
+
+        sttl = flow.get("sttl")
+
+        features = {
+            "ct_srv_src": 0,
+            "ct_state_ttl": 0,
+            "ct_dst_ltm": 0,
+            "ct_src_dport_ltm": 0,
+            "ct_dst_sport_ltm": 0,
+            "ct_dst_src_ltm": 0,
+            "ct_src_ltm": 0,
+            "ct_srv_dst": 0,
+        }
+
+        # Compare against previous connections.
+        # The current flow is added only after counting.
+
+        for previous in self.history:
+
+            if (
+                previous["service"] == service
+                and previous["src_ip"] == src_ip
+            ):
+                features["ct_srv_src"] += 1
+
+            if (
+                previous["state"] == state
+                and previous["sttl"] == sttl
+            ):
+                features["ct_state_ttl"] += 1
+
+            if previous["dst_ip"] == dst_ip:
+                features["ct_dst_ltm"] += 1
+
+            if (
+                previous["src_ip"] == src_ip
+                and previous["dst_port"] == dst_port
+            ):
+                features["ct_src_dport_ltm"] += 1
+
+            if (
+                previous["dst_ip"] == dst_ip
+                and previous["src_port"] == src_port
+            ):
+                features["ct_dst_sport_ltm"] += 1
+
+            if (
+                previous["src_ip"] == src_ip
+                and previous["dst_ip"] == dst_ip
+            ):
+                features["ct_dst_src_ltm"] += 1
+
+            if previous["src_ip"] == src_ip:
+                features["ct_src_ltm"] += 1
+
+            if (
+                previous["service"] == service
+                and previous["dst_ip"] == dst_ip
+            ):
+                features["ct_srv_dst"] += 1
+
+        self.history.append({
+            "src_ip": src_ip,
+            "dst_ip": dst_ip,
+            "src_port": src_port,
+            "dst_port": dst_port,
+            "service": service,
+            "state": state,
+            "sttl": sttl,
+        })
+
+        return features
+
+
+# Persistent tracker for live capture.
+# It retains context between calls to flows_to_features().
+DEFAULT_CONTEXT_TRACKER = FlowContextTracker(window_size=100)
+
+
+# ============================================================
+# Individual flow feature extraction
+# ============================================================
+
+def flow_to_feature_dict(
+    flow,
+    context_tracker: Optional[FlowContextTracker] = None
+):
+    """
+    Convert one extracted network flow into the 42 model features.
+
+    Expected flow keys are produced by packetCap.py.
+    """
+
+    if context_tracker is None:
+        context_tracker = DEFAULT_CONTEXT_TRACKER
 
     # --------------------------------------------------------
-    # Features currently available from packetCap.py
+    # Basic flow information
+    # --------------------------------------------------------
+
+    proto = str(flow.get("proto", "")).lower()
+
+    src_ip = flow.get("src_ip")
+    dst_ip = flow.get("dst_ip")
+
+    src_port = flow.get("src_port")
+    dst_port = flow.get("dst_port")
+
+    dur = safe_float(flow.get("dur"))
+
+    spkts = safe_float(flow.get("spkts"), 0)
+    dpkts = safe_float(flow.get("dpkts"), 0)
+
+    sbytes = safe_float(flow.get("sbytes"), 0)
+    dbytes = safe_float(flow.get("dbytes"), 0)
+
+    total_packets = spkts + dpkts
+
+    # --------------------------------------------------------
+    # Service and connection state
+    # --------------------------------------------------------
+
+    service = get_service(dst_port)
+    state = get_connection_state(flow)
+
+    # --------------------------------------------------------
+    # Packet rates and loads
+    # --------------------------------------------------------
+
+    if not pd.isna(dur) and dur > 0:
+
+        rate = total_packets / dur
+
+        sload = (sbytes * 8) / dur
+        dload = (dbytes * 8) / dur
+
+    else:
+        rate = np.nan
+        sload = np.nan
+        dload = np.nan
+
+    # --------------------------------------------------------
+    # Packet averages
+    # --------------------------------------------------------
+
+    smean = safe_float(flow.get("smean"))
+
+    if pd.isna(smean):
+        smean = sbytes / spkts if spkts > 0 else np.nan
+
+    dmean = safe_float(flow.get("dmean"))
+
+    if pd.isna(dmean):
+        dmean = dbytes / dpkts if dpkts > 0 else np.nan
+
+    # --------------------------------------------------------
+    # TTL values
+    # --------------------------------------------------------
+
+    sttl = safe_float(flow.get("sttl"))
+    dttl = safe_float(flow.get("dttl"))
+
+    # --------------------------------------------------------
+    # Inter-packet timing and jitter
+    # --------------------------------------------------------
+
+    sinpkt = safe_float(flow.get("sinpkt"))
+    dinpkt = safe_float(flow.get("dinpkt"))
+
+    sjit = safe_float(flow.get("sjit"))
+    djit = safe_float(flow.get("djit"))
+
+    # --------------------------------------------------------
+    # TCP information
+    # --------------------------------------------------------
+
+    swin = safe_float(flow.get("swin"))
+    dwin = safe_float(flow.get("dwin"))
+
+    stcpb = safe_float(flow.get("stcpb"))
+    dtcpb = safe_float(flow.get("dtcpb"))
+
+    # These require handshake timing information.
+    # Do not invent values when the extractor has not calculated them.
+    tcprtt = safe_float(flow.get("tcprtt"))
+    synack = safe_float(flow.get("synack"))
+    ackdat = safe_float(flow.get("ackdat"))
+
+    # Packet loss requires retransmission or sequence-gap tracking.
+    sloss = safe_float(flow.get("sloss"))
+    dloss = safe_float(flow.get("dloss"))
+
+    # --------------------------------------------------------
+    # Application-layer features
+    # --------------------------------------------------------
+
+    is_http = service in ("http", "https")
+    is_ftp = service in ("ftp", "ftp-data")
+
+    # These features need application-layer inspection.
+    trans_depth = safe_float(flow.get("trans_depth"))
+    response_body_len = safe_float(flow.get("response_body_len"))
+
+    is_ftp_login = safe_float(flow.get("is_ftp_login"))
+    ct_ftp_cmd = safe_float(flow.get("ct_ftp_cmd"))
+    ct_flw_http_mthd = safe_float(flow.get("ct_flw_http_mthd"))
+
+    # If the flow definitely isn't using the relevant service,
+    # these application-specific features are zero.
+    if not is_http and pd.isna(trans_depth):
+        trans_depth = 0
+
+    if not is_http and pd.isna(response_body_len):
+        response_body_len = 0
+
+    if not is_http and pd.isna(ct_flw_http_mthd):
+        ct_flw_http_mthd = 0
+
+    if not is_ftp and pd.isna(is_ftp_login):
+        is_ftp_login = 0
+
+    if not is_ftp and pd.isna(ct_ftp_cmd):
+        ct_ftp_cmd = 0
+
+    # --------------------------------------------------------
+    # Historical connection features
+    # --------------------------------------------------------
+
+    context = context_tracker.calculate(
+        flow=flow,
+        service=service,
+        state=state,
+    )
+
+    # --------------------------------------------------------
+    # Same source/destination IP and port
+    # --------------------------------------------------------
+
+    if (
+        src_ip is not None
+        and dst_ip is not None
+        and src_port is not None
+        and dst_port is not None
+    ):
+        is_sm_ips_ports = int(
+            src_ip == dst_ip and src_port == dst_port
+        )
+    else:
+        is_sm_ips_ports = np.nan
+
+    # --------------------------------------------------------
+    # Final feature dictionary
     # --------------------------------------------------------
 
     features = {
-        "dur": duration,
+        "dur": dur,
+        "proto": proto,
+        "service": service,
+        "state": state,
 
-        "proto": protocol,
-
-        # Application-level features are not available yet.
-        "service": np.nan,
-        "state": np.nan,
-
-        "spkts": forward_packets,
-        "dpkts": backward_packets,
-
-        "sbytes": forward_bytes,
-        "dbytes": backward_bytes,
+        "spkts": spkts,
+        "dpkts": dpkts,
+        "sbytes": sbytes,
+        "dbytes": dbytes,
 
         "rate": rate,
 
-        "sttl": (
-            flow["sttl"] if forward_packets > 0 else np.nan
-        ),
-        "dttl": (
-            flow["dttl"] if backward_packets > 0 else np.nan
-        ),
+        "sttl": sttl,
+        "dttl": dttl,
 
-        "sload": forward_load,
-        "dload": backward_load,
+        "sload": sload,
+        "dload": dload,
 
-        # Loss estimates need additional packet tracking.
-        "sloss": np.nan,
-        "dloss": np.nan,
+        "sloss": sloss,
+        "dloss": dloss,
 
-        "sinpkt": flow["sinpkt"],
-        "dinpkt": flow["dinpkt"],
+        "sinpkt": sinpkt,
+        "dinpkt": dinpkt,
 
-        "sjit": flow["sjit"],
-        "djit": flow["djit"],
+        "sjit": sjit,
+        "djit": djit,
 
-        # TCP-specific features.
-        "swin": (
-            flow["swin"] if is_tcp else np.nan
-        ),
-        "stcpb": (
-            flow["stcpb"]
-            if is_tcp and flow.get("syn", 0) > 0
-            else np.nan
-        ),
-        "dtcpb": np.nan,
+        "swin": swin,
+        "stcpb": stcpb,
+        "dtcpb": dtcpb,
+        "dwin": dwin,
 
-        "dwin": (
-            flow["dwin"] if is_tcp else np.nan
-        ),
+        "tcprtt": tcprtt,
+        "synack": synack,
+        "ackdat": ackdat,
 
-        # Handshake features not implemented yet.
-        "tcprtt": np.nan,
-        "synack": np.nan,
-        "ackdat": np.nan,
+        "smean": smean,
+        "dmean": dmean,
 
-        "smean": flow["smean"],
-        "dmean": flow["dmean"],
+        "trans_depth": trans_depth,
+        "response_body_len": response_body_len,
 
-        # Application-level features.
-        "trans_depth": np.nan,
-        "response_body_len": np.nan,
+        "ct_srv_src": context["ct_srv_src"],
+        "ct_state_ttl": context["ct_state_ttl"],
+        "ct_dst_ltm": context["ct_dst_ltm"],
+        "ct_src_dport_ltm": context["ct_src_dport_ltm"],
+        "ct_dst_sport_ltm": context["ct_dst_sport_ltm"],
+        "ct_dst_src_ltm": context["ct_dst_src_ltm"],
 
-        # Historical traffic features.
-        "ct_srv_src": np.nan,
-        "ct_state_ttl": np.nan,
-        "ct_dst_ltm": np.nan,
-        "ct_src_dport_ltm": np.nan,
-        "ct_dst_sport_ltm": np.nan,
-        "ct_dst_src_ltm": np.nan,
+        "is_ftp_login": is_ftp_login,
+        "ct_ftp_cmd": ct_ftp_cmd,
+        "ct_flw_http_mthd": ct_flw_http_mthd,
 
-        # FTP/HTTP features.
-        "is_ftp_login": np.nan,
-        "ct_ftp_cmd": np.nan,
-        "ct_flw_http_mthd": np.nan,
+        "ct_src_ltm": context["ct_src_ltm"],
+        "ct_srv_dst": context["ct_srv_dst"],
 
-        "ct_src_ltm": np.nan,
-        "ct_srv_dst": np.nan,
-
-        # Same source/destination IP and port.
-        "is_sm_ips_ports": int(
-            flow["src_ip"] == flow["dst_ip"]
-            and flow["src_port"] == flow["dst_port"]
-        ),
+        "is_sm_ips_ports": is_sm_ips_ports,
     }
 
-    # Preserve the exact training feature order.
+    return features
+
+
+# ============================================================
+# Public feature extraction functions
+# ============================================================
+
+def flow_to_features(
+    flow,
+    context_tracker: Optional[FlowContextTracker] = None
+):
+    """Convert a single flow into a one-row DataFrame."""
+
+    features = flow_to_feature_dict(
+        flow,
+        context_tracker=context_tracker,
+    )
+
     return pd.DataFrame(
         [features],
         columns=FEATURE_COLUMNS,
     )
 
 
+def flows_to_features(
+    flows,
+    context_tracker: Optional[FlowContextTracker] = None
+):
+    """
+    Convert multiple flows into a DataFrame.
+
+    The default tracker persists between calls, allowing live
+    capture to build historical connection features over time.
+    """
+
+    if context_tracker is None:
+        context_tracker = DEFAULT_CONTEXT_TRACKER
+
+    rows = []
+
+    for flow in flows:
+
+        features = flow_to_feature_dict(
+            flow,
+            context_tracker=context_tracker,
+        )
+
+        rows.append(features)
+
+    return pd.DataFrame(
+        rows,
+        columns=FEATURE_COLUMNS,
+    )
+
+
 # ============================================================
-# Transform features into a PyTorch model input
+# Convert features into model input
 # ============================================================
 
-def flow_to_model_input(
-    flow,
+def flows_to_model_input(
+    flows,
     preprocessor,
     device="cpu",
 ):
     """
-    Convert an extracted flow into a preprocessed
-    PyTorch tensor ready for IntrusionDetector.
+    Convert extracted flows into a PyTorch tensor.
 
-    Args:
-        flow: Dictionary returned by FlowExtractor.
-        preprocessor: Fitted sklearn preprocessor.
-        device: PyTorch device.
-
-    Returns:
-        Tensor with shape (1, number_of_preprocessed_features).
+    Uses the same fitted preprocessor used during training.
     """
 
-    # Convert flow dictionary into the training schema.
-    feature_df = flow_to_features(flow)
+    if isinstance(flows, pd.DataFrame):
+        feature_df = flows
+    else:
+        feature_df = flows_to_features(flows)
 
-    # Apply the exact preprocessing fitted during training.
-    transformed = preprocessor.transform(feature_df)
+    # Guarantee correct column order.
+    feature_df = feature_df[FEATURE_COLUMNS]
 
-    # Convert sparse matrices into dense arrays if necessary.
-    if hasattr(transformed, "toarray"):
-        transformed = transformed.toarray()
+    # Apply the fitted training preprocessor.
+    X = preprocessor.transform(feature_df)
 
-    transformed = np.asarray(
-        transformed,
-        dtype=np.float32,
-    )
+    # OneHotEncoder may produce a sparse matrix.
+    if hasattr(X, "toarray"):
+        X = X.toarray()
 
-    # Convert into a PyTorch tensor.
-    tensor = torch.tensor(
-        transformed,
+    X = np.asarray(X, dtype=np.float32)
+
+    return torch.tensor(
+        X,
         dtype=torch.float32,
         device=device,
     )
-
-    return tensor
