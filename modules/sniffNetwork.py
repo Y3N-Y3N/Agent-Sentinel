@@ -1,6 +1,6 @@
 
 from scapy.all import sniff, get_if_list
-from packetCap import FlowExtractor
+from modules.packetCap import FlowExtractor
 
 # Create the flow extractor
 extractor = FlowExtractor()

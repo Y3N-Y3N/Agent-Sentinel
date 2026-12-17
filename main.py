@@ -7,9 +7,9 @@ import numpy as np
 from collections import Counter
 from scapy.all import sniff
 
-from model import IntrusionDetector
-from packetCap import FlowExtractor
-from featureExtractor import (
+from modules.model import IntrusionDetector
+from modules.packetCap import FlowExtractor
+from modules.featureExtractor import (
     flows_to_features,
     flows_to_model_input,
 )
@@ -19,9 +19,9 @@ from featureExtractor import (
 # Configuration
 # ============================================================
 
-MODEL_PATH = "model_artifacts/intrusion_model.pth"
-PREPROCESSOR_PATH = "model_artifacts/preprocessor.pkl"
-LABEL_ENCODER_PATH = "model_artifacts/label_encoder.pkl"
+MODEL_PATH = "modules/model_artifacts/intrusion_model.pth"
+PREPROCESSOR_PATH = "modules/model_artifacts/preprocessor.pkl"
+LABEL_ENCODER_PATH = "modules/model_artifacts/label_encoder.pkl"
 
 NETWORK_INTERFACE = None
 

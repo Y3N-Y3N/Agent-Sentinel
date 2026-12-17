@@ -1,6 +1,6 @@
 
 from scapy.utils import PcapReader
-from packetCap import FlowExtractor
+from modules.packetCap import FlowExtractor
 import csv
 import time
 import os
