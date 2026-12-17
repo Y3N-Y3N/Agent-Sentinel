@@ -1,11 +1,17 @@
 # Agent-Sentinel
-An agent which identifies network attacks when network data is fed into it. Trained on public network attack data from UNSW research. This simple project demonstrates my understanding of machine learning and its applications.
+A network monitoring system which detects network attacks periodically by feeding data into a machine learning agent that is trained on public network attack data from UNSW research. This simple project demonstrates my understanding of machine learning and its applications.
 
 Training data [here](https://research.unsw.edu.au/projects/unsw-nb15-dataset)
 
 **Docker boot up**
 
--- to be completed -- 
+Ensure you have the latest version of docker installed. Docker versions can be found [here](https://www.docker.com/products/docker-desktop/)
+
+Run:
+```
+    docker build -t agent-sentinel .
+    docker run --rm -it agent-sentinel
+```
 
 **Tech Stack:**
 
