@@ -13,6 +13,12 @@ docker build -t agent-sentinel .
 docker run --rm -it agent-sentinel
 ```
 
+## Manual run
+After cloning the repo and installing necessary dependencies, run the following command to capture live network traffic on your device:
+```
+python main.py
+```
+
 ## Tech stack
 
 [Python 3.11 or newer](https://www.python.org/downloads/)
