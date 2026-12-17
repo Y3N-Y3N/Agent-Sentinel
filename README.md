@@ -14,8 +14,9 @@ docker run --rm -it agent-sentinel
 ```
 
 ## Manual run
-After cloning the repo and installing necessary dependencies, run the following command to capture live network traffic on your device:
+After cloning the repo and installing python, run the following command to capture live network traffic on your device:
 ```
+pip install torch numpy pandas scikit-learn joblib scapy
 python main.py
 ```
 
