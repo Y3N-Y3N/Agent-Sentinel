@@ -24,27 +24,22 @@ python main.py
 
 [Python 3.11 or newer](https://www.python.org/downloads/)
 
-- Pytorch:
+**Note - using your GPU to train the model further**
 
-Please install the version compatible with your GPU
+Please install the version compatible with your GPU if you would like to train the model
 
-Compatible with Intel:
+Intel:
 ```
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/xpu
 
 ```
-Compatible with Apple:
+Apple:
 ```
 pip install torch torchvision torchaudio
 ```
-Compatible with Cuda:
+Cuda:
 ```
 pip install torch torchvision torchaudio --index-url https://pytorch.org
-```
-
-Afterward, use the following command to load the dependencies into the virtual environment:
-```
-pip install torch numpy pandas scikit-learn joblib scapy
 ```
 
 Please note, if you would like to use testcapture.py you must use your own pcap file.
