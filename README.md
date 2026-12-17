@@ -9,8 +9,8 @@ Ensure you have the latest version of docker installed. Docker versions can be f
 
 Run:
 ```
-    docker build -t agent-sentinel .
-    docker run --rm -it agent-sentinel
+docker build -t agent-sentinel .
+docker run --rm -it agent-sentinel
 ```
 
 ## Tech stack
