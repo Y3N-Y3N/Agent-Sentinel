@@ -26,7 +26,7 @@ python main.py
 
 **Note - using your GPU to train the model further**
 
-Please install the version compatible with your GPU if you would like to train the model
+Please install the pytorch version compatible with your GPU if you would like to train the model
 
 Intel:
 ```
